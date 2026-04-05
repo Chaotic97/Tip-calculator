@@ -1,0 +1,229 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Sum Bar Tip Pool Calculator</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/react/18.2.0/umd/react.production.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/react-dom/18.2.0/umd/react-dom.production.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/babel-standalone/7.23.9/babel.min.js"></script>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { font-family: Arial, sans-serif; background: #fafafa; color: #1a1a1a; padding: 16px; }
+</style>
+</head>
+<body>
+<div id="root"></div>
+<script type="text/babel">
+const { useState, useMemo } = React;
+
+const POSITIONS = {
+  server1:    { label: "Server 1",    cat: "FOH", slot: "server",    hours: 6.50, currHr:  9, propHr:  4, currTip: 0.16, propTip: 0.205, toggleable: true },
+  server2:    { label: "Server 2",    cat: "FOH", slot: "server",    hours: 6.75, currHr:  9, propHr:  4, currTip: 0.16, propTip: 0.205, toggleable: true },
+  bartender1: { label: "Bartender 1", cat: "FOH", slot: "bartender", hours: 6.75, currHr: 10, propHr:  5, currTip: 0.16, propTip: 0.205, toggleable: true },
+  bartender2: { label: "Bartender 2", cat: "FOH", slot: "bartender", hours: 6.75, currHr: 10, propHr:  5, currTip: 0.16, propTip: 0.205, toggleable: true },
+  host:       { label: "Host",        cat: "FOH", slot: "host",      hours: 4.00, currHr:  9, propHr:  9, currTip: 0.05, propTip: 0.05,  toggleable: true },
+  busser:     { label: "Busser",      cat: "FOH", slot: "busser",    hours: 4.00, currHr:  9, propHr:  9, currTip: 0.04, propTip: 0.04,  toggleable: true },
+  foodrunner: { label: "Food Runner", cat: "FOH", slot: "foodrunner",hours: 4.00, currHr:  9, propHr:  9, currTip: 0.04, propTip: 0.04,  toggleable: true },
+  expo:       { label: "Expo",        cat: "BOH", slot: "expo",      hours: 8.00, currHr: 15, propHr: 19, currTip: 0.06, propTip: 0.02,  toggleable: false },
+  chef1:      { label: "Chef 1",      cat: "BOH", slot: "chef",      hours: 6.00, currHr: 12, propHr: 18.75, currTip: 0.06, propTip: 0.005, toggleable: false },
+  chef2:      { label: "Chef 2",      cat: "BOH", slot: "chef",      hours: 6.00, currHr: 12, propHr: 18.75, currTip: 0.06, propTip: 0.005, toggleable: false },
+  suds:       { label: "Suds",        cat: "BOH", slot: "suds",      hours: 4.00, currHr: 11, propHr: 16.50, currTip: 0.05, propTip: 0.02,  toggleable: false },
+};
+
+function calcRedistribution(active, model) {
+  const tipKey = model === "curr" ? "currTip" : "propTip";
+  const result = {};
+  const activeKeys = Object.keys(active).filter(k => active[k]);
+  const activeServers = activeKeys.filter(k => POSITIONS[k].slot === "server");
+  const activeBartenders = activeKeys.filter(k => POSITIONS[k].slot === "bartender");
+  const activeSB = [...activeServers, ...activeBartenders];
+  for (const k of activeKeys) result[k] = POSITIONS[k][tipKey];
+  const allServers = ["server1", "server2"];
+  const absentServers = allServers.filter(k => !active[k]);
+  if (absentServers.length > 0 && activeServers.length > 0) {
+    const freed = absentServers.reduce((s, k) => s + POSITIONS[k][tipKey], 0);
+    for (const k of activeServers) result[k] += freed / activeServers.length;
+  }
+  const allBartenders = ["bartender1", "bartender2"];
+  const absentBartenders = allBartenders.filter(k => !active[k]);
+  if (absentBartenders.length > 0 && activeBartenders.length > 0) {
+    const freed = absentBartenders.reduce((s, k) => s + POSITIONS[k][tipKey], 0);
+    for (const k of activeBartenders) result[k] += freed / activeBartenders.length;
+  }
+  if (!active.host && activeServers.length > 0) {
+    const hostTip = POSITIONS.host[tipKey];
+    for (const k of activeServers) result[k] += hostTip / activeServers.length;
+  }
+  if (!active.busser && activeSB.length > 0) {
+    const busserTip = POSITIONS.busser[tipKey];
+    for (const k of activeSB) result[k] += busserTip / activeSB.length;
+  }
+  return result;
+}
+
+const presets = {
+  full: { label: "Full Staff", desc: "2S, 2B, Host, Busser, FR", config: { server1:true, server2:true, bartender1:true, bartender2:true, host:true, busser:true, foodrunner:true, expo:true, chef1:true, chef2:true, suds:true } },
+  noSupport: { label: "No Host/Busser", desc: "2S, 2B, FR only", config: { server1:true, server2:true, bartender1:true, bartender2:true, host:false, busser:false, foodrunner:true, expo:true, chef1:true, chef2:true, suds:true } },
+  oneServer: { label: "1 Server", desc: "1S, 2B, no Host/Busser", config: { server1:true, server2:false, bartender1:true, bartender2:true, host:false, busser:false, foodrunner:true, expo:true, chef1:true, chef2:true, suds:true } },
+  skeleton: { label: "Skeleton", desc: "1S, 1B, FR only", config: { server1:true, server2:false, bartender1:true, bartender2:false, host:false, busser:false, foodrunner:true, expo:true, chef1:true, chef2:true, suds:true } },
+};
+
+function fmt(n) { return n < 0 ? "-$" + Math.abs(n).toFixed(2) : "$" + n.toFixed(2); }
+function pct(n) { return (n * 100).toFixed(1) + "%"; }
+
+function App() {
+  const [pool, setPool] = useState(761);
+  const [active, setActive] = useState(presets.full.config);
+  const [activePreset, setActivePreset] = useState("full");
+
+  const toggle = (key) => {
+    if (!POSITIONS[key].toggleable) return;
+    setActive(prev => ({ ...prev, [key]: !prev[key] }));
+    setActivePreset(null);
+  };
+  const applyPreset = (key) => { setActive({ ...presets[key].config }); setActivePreset(key); };
+
+  const data = useMemo(() => {
+    const currTips = calcRedistribution(active, "curr");
+    const propTips = calcRedistribution(active, "prop");
+    const activeKeys = Object.keys(active).filter(k => active[k]);
+    let currHourlyCost = 0, propHourlyCost = 0;
+    const rows = activeKeys.map(k => {
+      const p = POSITIONS[k];
+      const ct = (currTips[k] || 0) * pool;
+      const pt = (propTips[k] || 0) * pool;
+      const ch = p.currHr * p.hours;
+      const ph = p.propHr * p.hours;
+      currHourlyCost += ch;
+      propHourlyCost += ph;
+      return { key: k, ...p, currTipPct: currTips[k]||0, propTipPct: propTips[k]||0, currTips: ct, propTips: pt, currHourlyCost: ch, propHourlyCost: ph, currTotal: ct+ch, propTotal: pt+ph, currEff: (ct+ch)/p.hours, propEff: (pt+ph)/p.hours, netChange: (pt+ph)-(ct+ch) };
+    });
+    return { rows, currHourlyCost, propHourlyCost, delta: propHourlyCost - currHourlyCost };
+  }, [active, pool]);
+
+  const fohRows = data.rows.filter(r => r.cat === "FOH");
+  const bohRows = data.rows.filter(r => r.cat === "BOH");
+  const hasRedist = !active.host || !active.busser || !active.server2 || !active.bartender2;
+
+  const s = {
+    th: { padding: "6px 8px", textAlign: "right", fontSize: 11, fontWeight: 600, borderBottom: "2px solid #1a3a6a", whiteSpace: "nowrap" },
+    td: { padding: "5px 8px", textAlign: "right", borderBottom: "1px solid #e0e0e0", whiteSpace: "nowrap", fontSize: 12 },
+    btn: (on, color) => ({ fontSize: 11, padding: "4px 10px", border: on ? `2px solid ${color}` : "2px solid #ddd", borderRadius: 4, cursor: "pointer", fontWeight: 600, background: on ? (color === "#548235" ? "#E2EFDA" : "#D6E4F0") : "#f5f5f5", color: on ? color : "#999", opacity: on ? 1 : 0.6 }),
+    preset: (on) => ({ fontSize: 11, padding: "4px 10px", border: "1px solid #ccc", borderRadius: 4, cursor: "pointer", background: on ? "#548235" : "#fff", color: on ? "#fff" : "#333", textAlign: "left" }),
+    quick: (on) => ({ fontSize: 10, padding: "2px 6px", border: "1px solid #ccc", borderRadius: 3, cursor: "pointer", background: on ? "#2F5496" : "#fff", color: on ? "#fff" : "#333" }),
+  };
+
+  return (
+    <div style={{ maxWidth: 920, margin: "0 auto" }}>
+      <h1 style={{ fontSize: 22, fontWeight: 700, marginBottom: 4, color: "#2F5496" }}>Sum Bar Tip Pool Calculator</h1>
+      <p style={{ fontSize: 13, color: "#666", marginBottom: 16 }}>Toggle staffing, adjust tip pool, see current vs proposed instantly.</p>
+
+      <div style={{ display: "flex", gap: 24, marginBottom: 20, flexWrap: "wrap" }}>
+        <div>
+          <label style={{ fontSize: 12, fontWeight: 600, display: "block", marginBottom: 4 }}>Nightly Tip Pool</label>
+          <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+            <span style={{ fontSize: 20, fontWeight: 700, color: "#2F5496" }}>${pool}</span>
+            <input type="range" min={200} max={1600} step={10} value={pool} onChange={e => setPool(Number(e.target.value))} style={{ width: 180 }} />
+          </div>
+          <div style={{ display: "flex", gap: 4, marginTop: 4 }}>
+            {[405, 528, 761, 884, 1100, 1175].map(v => (
+              <button key={v} onClick={() => setPool(v)} style={s.quick(pool===v)}>${v}</button>
+            ))}
+          </div>
+        </div>
+        <div>
+          <label style={{ fontSize: 12, fontWeight: 600, display: "block", marginBottom: 4 }}>Staffing Presets</label>
+          <div style={{ display: "flex", gap: 4, flexWrap: "wrap" }}>
+            {Object.entries(presets).map(([k, v]) => (
+              <button key={k} onClick={() => applyPreset(k)} style={s.preset(activePreset===k)}>
+                <div style={{ fontWeight: 600 }}>{v.label}</div>
+                <div style={{ fontSize: 9, opacity: 0.7 }}>{v.desc}</div>
+              </button>
+            ))}
+          </div>
+        </div>
+      </div>
+
+      <div style={{ marginBottom: 16 }}>
+        <label style={{ fontSize: 12, fontWeight: 600, display: "block", marginBottom: 4 }}>FOH Staffing (click to toggle)</label>
+        <div style={{ display: "flex", gap: 4, flexWrap: "wrap" }}>
+          {Object.entries(POSITIONS).filter(([,p]) => p.toggleable).map(([k, p]) => (
+            <button key={k} onClick={() => toggle(k)} style={s.btn(active[k], "#2F5496")}>
+              {p.label} {active[k] ? "✓" : "✗"}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      <div style={{ background: data.delta > 1 ? "#FFC7CE" : data.delta < -1 ? "#C6EFCE" : "#f0f0f0", padding: "10px 16px", borderRadius: 6, marginBottom: 16, display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 8 }}>
+        <div>
+          <div style={{ fontSize: 11, fontWeight: 600, textTransform: "uppercase", letterSpacing: 1 }}>Restaurant Hourly Cost</div>
+          <div style={{ fontSize: 13 }}>Current: <b>{fmt(data.currHourlyCost)}</b> → Proposed: <b>{fmt(data.propHourlyCost)}</b></div>
+        </div>
+        <div style={{ textAlign: "right" }}>
+          <div style={{ fontSize: 11, fontWeight: 600 }}>NET CHANGE</div>
+          <div style={{ fontSize: 22, fontWeight: 700, color: data.delta > 1 ? "#C00000" : data.delta < -1 ? "#548235" : "#333" }}>
+            {data.delta > 0 ? "+" : ""}{fmt(data.delta)}
+          </div>
+        </div>
+      </div>
+
+      <div style={{ overflowX: "auto" }}>
+        <table style={{ width: "100%", borderCollapse: "collapse" }}>
+          <thead>
+            <tr style={{ background: "#2F5496", color: "#fff" }}>
+              {["Position","Tip %","Tips","Hourly","Total Comp","Eff $/hr","Net Δ","Δ $/hr"].map(h => (
+                <th key={h} style={s.th}>{h}</th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {[{ label: "— FOH —", rows: fohRows, bg: "#D6E4F0" }, { label: "— BOH —", rows: bohRows, bg: "#E2EFDA" }].map(group => (
+              <React.Fragment key={group.label}>
+                <tr><td colSpan={8} style={{ ...s.td, background: group.bg, fontWeight: 700, fontSize: 11, textAlign: "center", padding: "6px 4px" }}>{group.label}</td></tr>
+                {group.rows.map(r => {
+                  const bg = r.cat === "BOH" ? "#f6faf3" : undefined;
+                  const dc = r.netChange > 0.5 ? "#548235" : r.netChange < -0.5 ? "#C00000" : "#666";
+                  const de = r.propEff - r.currEff;
+                  return (
+                    <tr key={r.key} style={{ background: bg }}>
+                      <td style={{ ...s.td, fontWeight: 600, textAlign: "left" }}>{r.label}</td>
+                      <td style={s.td}><span style={{color:"#999"}}>{pct(r.currTipPct)}</span> → <b>{pct(r.propTipPct)}</b></td>
+                      <td style={s.td}><span style={{color:"#999"}}>{fmt(r.currTips)}</span> → <b>{fmt(r.propTips)}</b></td>
+                      <td style={s.td}><span style={{color:"#999"}}>{fmt(r.currHourlyCost)}</span> → <b>{fmt(r.propHourlyCost)}</b></td>
+                      <td style={s.td}><span style={{color:"#999"}}>{fmt(r.currTotal)}</span> → <b>{fmt(r.propTotal)}</b></td>
+                      <td style={s.td}><span style={{color:"#999"}}>{fmt(r.currEff)}</span> → <b>{fmt(r.propEff)}</b></td>
+                      <td style={{ ...s.td, color: dc, fontWeight: 700 }}>{r.netChange>0?"+":""}{fmt(r.netChange)}</td>
+                      <td style={{ ...s.td, color: dc, fontWeight: 700 }}>{de>0?"+":""}{fmt(de)}</td>
+                    </tr>
+                  );
+                })}
+              </React.Fragment>
+            ))}
+          </tbody>
+        </table>
+      </div>
+
+      {hasRedist && (
+        <div style={{ marginTop: 12, padding: "8px 12px", background: "#FFF8E1", borderRadius: 4, fontSize: 11, color: "#7A6100" }}>
+          <b>Redistribution active:</b>
+          {!active.host && <span> Host 5% → servers.</span>}
+          {!active.busser && <span> Busser 4% → all S/B.</span>}
+          {!active.server2 && active.server1 && <span> Server 2 slot → Server 1.</span>}
+          {!active.bartender2 && active.bartender1 && <span> Bartender 2 slot → Bartender 1.</span>}
+        </div>
+      )}
+
+      <div style={{ marginTop: 20, fontSize: 11, color: "#666", lineHeight: 1.6 }}>
+        <b>Proposed rates:</b> Server $4/hr, Bartender $5/hr, Host/Busser/FR unchanged $9/hr, Expo $19/hr, Chef $18.75/hr, Suds $16.50/hr<br/>
+        <b>Tip pool:</b> S/B 20.5%/slot, Host 5%, Busser 4%, FR 4%, Expo 2%, Chef 0.5%, Suds 2% — BOH total 5%
+      </div>
+    </div>
+  );
+}
+
+ReactDOM.render(<App />, document.getElementById("root"));
+</script>
+</body>
+</html>
